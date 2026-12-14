@@ -12,6 +12,7 @@ import { canControl, parseRef, tabRef } from "./protocol.js";
 import { managementPage } from "./manage.js";
 import { Diagnostics } from "./diagnostics.js";
 import { LocalApproval, approvalScript } from "./auth.js";
+import { boundedWait, STOP_TIMEOUT_MS } from "./timeout.js";
 import { brandSvg } from "./brand.js";
 import { bridgeProtocolRevision, sessionWebUrl } from "../extension/protocol.js";
 
@@ -27,7 +28,7 @@ function escapeHtml(value) {
 }
 
 export class BrowserBridge extends EventEmitter {
-  constructor({ home, port = 43187, extensionSource, idleTimeoutMs = 120000, diagnostics = new Diagnostics() } = {}) {
+  constructor({ home, port = 43187, extensionSource, idleTimeoutMs = 120000, stopTimeoutMs = STOP_TIMEOUT_MS, diagnostics = new Diagnostics() } = {}) {
     super();
     this.home = home;
     this.port = port;
@@ -37,6 +38,7 @@ export class BrowserBridge extends EventEmitter {
     this.pending = new Map();
     this.detachments = new Map();
     this.idleTimeoutMs = idleTimeoutMs;
+    this.stopTimeoutMs = stopTimeoutMs;
     this.pairings = new Pairings();
     this.approval = new LocalApproval();
     this.sequence = 0;
@@ -506,7 +508,10 @@ export class BrowserBridge extends EventEmitter {
   }
 
   async page(ref) {
-    await this.detachments.get(ref);
+    // A stale tab can make its previous cleanup hang forever; give up on it so the
+    // turn fails with a usable message instead of stopping before the first request.
+    await boundedWait(this.detachments.get(ref), this.stopTimeoutMs,
+      "浏览器标签清理没有结束，已放弃等待（标签可能已失效，重新用 @ 选一次）");
     const { profile, tab, tabId } = this.resolve(ref);
     const existing = [...this.relays.values()].find(relay => relay.profile === profile && relay.tabId === tabId);
     if (existing) { clearTimeout(existing.idleTimer); return existing.ready; }
@@ -585,7 +590,7 @@ export class BrowserBridge extends EventEmitter {
       const closing = relay.browser?.close().catch(() => {});
       const detached = relay.profile.ws.readyState === WebSocket.OPEN
         ? this.request(relay.profile, "chrome.debugger.detach", [{ tabId: relay.tabId }]).catch(() => {}) : undefined;
-      await Promise.all([closing, detached]);
+      await boundedWait(Promise.all([closing, detached]), this.stopTimeoutMs, "浏览器断开清理超时").catch(() => {});
     })().finally(() => {
       if (this.detachments.get(relay.ref) === cleanup) this.detachments.delete(relay.ref);
     });

@@ -55,6 +55,19 @@ test("the list puts the tab opened last first and refuses invented timestamps", 
   } finally { await bridge.close(); await rm(home, { recursive: true, force: true }); }
 });
 
+test("a tab whose previous cleanup never finishes fails fast instead of hanging the turn", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "dsh-stale-"));
+  const bridge = new BrowserBridge({ home, port: 0, stopTimeoutMs: 20 });
+  try {
+    await bridge.start();
+    const { ref } = await inventory(bridge, "stale-cleanup");
+    // A browser session that ended leaves cleanup pending forever; the turn must
+    // not be stuck waiting on it before it can even ask the model anything.
+    bridge.detachments.set(ref, new Promise(() => {}));
+    await assert.rejects(bridge.page(ref), /清理没有结束/);
+  } finally { await bridge.close(); await rm(home, { recursive: true, force: true }); }
+});
+
 test("host reports old extension revisions and version drift as hints only", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "dsh-compatibility-"));
   const bridge = new BrowserBridge({ home, port: 0 });
