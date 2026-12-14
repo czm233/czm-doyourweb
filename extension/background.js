@@ -29,6 +29,21 @@ function rememberAttachments() {
   attachmentWrites = attachmentWrites.then(() => chrome.storage.session.set({ ownedTabs }));
   return attachmentWrites;
 }
+// Chrome exposes no creation time for a tab, so the extension records the first
+// time it saw each tab. Tabs that already existed before the worker started stay
+// unknown rather than borrowing lastAccessed, which changes on every switch.
+const tabOpened = new Map();
+let openedWrites = Promise.resolve();
+function rememberOpened() {
+  const openedTabs = [...tabOpened].map(([id, entry]) => [id, entry.at, entry.by]);
+  openedWrites = openedWrites.then(() => chrome.storage.session.set({ openedTabs }));
+  return openedWrites;
+}
+function markOpened(tabId, by) {
+  if (!Number.isSafeInteger(tabId)) return;
+  tabOpened.set(tabId, { at: Date.now(), by });
+  void rememberOpened().catch(console.warn);
+}
 const popupRequests = new Map();
 const browser = navigator.userAgent.includes("Edg/") ? "Edge" : "Chrome";
 
@@ -93,6 +108,7 @@ async function inventory({ icons = true } = {}) {
       id: tab.id, title: tab.title, url: tab.url, windowId: tab.windowId, active: tab.active,
       lastAccessed: tab.lastAccessed, incognito: false, discarded: tab.discarded === true,
       frozen: tab.frozen === true, status: tab.status, revision: tabRevisions.get(tab.id) || 0,
+      openedAt: tabOpened.get(tab.id)?.at, openedBy: tabOpened.get(tab.id)?.by,
       favicon: favicons.get(faviconKey(tab))?.image,
     }));
     // Publish each metadata refresh before its caller can request an action on a new tab.
@@ -174,6 +190,8 @@ async function command(message, connection) {
       if (window.incognito || window.type !== "normal") throw new Error("Select a normal browser window in DoYourWeb");
       if (socket !== connection || stopped) throw new Error("Browser extension disconnected");
       const tab = await chrome.tabs.create({ windowId: window.id, url: url.href, active: false });
+      // The agent asked for this tab, so it is known before the page even loads.
+      markOpened(tab.id, "agent");
       // Chrome can report only pendingUrl on creation. Publish the tab before
       // returning once a supported URL has been committed by the browser.
       if (!supported(tab)) {
@@ -340,8 +358,16 @@ chrome.tabs.onUpdated.addListener((tabId, change = {}) => {
   if (change.status === "loading" || change.url) tabRevisions.set(tabId, (tabRevisions.get(tabId) || 0) + 1);
   scheduleInventory();
 });
-chrome.tabs.onCreated.addListener(scheduleInventory);
-chrome.tabs.onRemoved.addListener(tabId => { tabRevisions.delete(tabId); scheduleInventory(); });
+chrome.tabs.onCreated.addListener(tab => {
+  // Tabs opened by the agent are re-marked in dsh.openTab right after creation.
+  if (!tabOpened.has(tab.id)) markOpened(tab.id, "user");
+  scheduleInventory();
+});
+chrome.tabs.onRemoved.addListener(tabId => {
+  tabRevisions.delete(tabId);
+  if (tabOpened.delete(tabId)) void rememberOpened().catch(console.warn);
+  scheduleInventory();
+});
 chrome.tabs.onActivated.addListener(scheduleInventory);
 chrome.tabs.onAttached.addListener(scheduleInventory);
 chrome.tabs.onDetached.addListener(scheduleInventory);
@@ -403,9 +429,15 @@ ready = (async () => {
   const stored = await chrome.storage.local.get(["profile", "stopped", "token", "port"]);
   profile = stored.profile || crypto.randomUUID();
   // Session storage survives worker suspension, but never a full browser restart.
-  const session = await chrome.storage.session.get(["browserSession", "ownedTabs"]);
+  const session = await chrome.storage.session.get(["browserSession", "ownedTabs", "openedTabs"]);
   browserSession = session.browserSession || crypto.randomUUID();
   await chrome.storage.session.set({ browserSession });
+  // Tab IDs survive a service worker restart but not a browser restart, which is
+  // why these sightings live in session storage alongside the browser session.
+  for (const entry of Array.isArray(session.openedTabs) ? session.openedTabs : []) {
+    if (!Array.isArray(entry) || !Number.isSafeInteger(entry[0]) || !Number.isFinite(entry[1])) continue;
+    tabOpened.set(entry[0], { at: entry[1], by: entry[2] === "agent" ? "agent" : "user" });
+  }
   // A worker restart loses its relay and event consumers. Release only sessions
   // this extension recorded AND still owns; attached alone includes DevTools and
   // other extensions. sendCommand fails when this extension has no session.

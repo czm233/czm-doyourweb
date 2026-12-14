@@ -1,6 +1,6 @@
 import { createElement as h, useEffect, useState } from "react";
 import { IconGlobeOutlineRegular } from "@deepseek-ai/dsh-client-ui-primitives";
-import { formatMention } from "./protocol.js";
+import { formatMention, openedLabel } from "./protocol.js";
 import { contextDisplay, contextRule, insertDraftReference } from "./context-display.js";
 import { BrowserGuide } from "./browser-guide.js";
 import { BRAND_BLUE_PATH, BRAND_WHITE_PATH } from "./brand.js";
@@ -309,7 +309,8 @@ export function BrowserPanel({ service, conversation, sessionId, watchTabs, pref
         h("ul", { className: "dyw-list" }, ...items.map(item => {
           const title = item.comment || (view === "tabs" ? item.title || item.url : item.displayName || item.product || item.name);
           const authorized = sessionId && authorizationSession === sessionId ? item.authorized : undefined;
-          const subtitle = view === "tabs" ? `${new URL(item.url).protocol === "file:" ? "本地 HTML" : new URL(item.url).hostname} · ${item.browser}${authorized === false ? " · 未授权" : authorized === undefined ? " · 状态未知" : ""}${item.discarded || item.frozen || item.status === "unloaded" ? " · 休眠，打开后可用" : ""}` : item.title;
+          const opened = view === "tabs" ? openedLabel(item.openedAt, item.openedBy) : "";
+          const subtitle = view === "tabs" ? `${new URL(item.url).protocol === "file:" ? "本地 HTML" : new URL(item.url).hostname} · ${item.browser}${opened ? ` · ${opened}` : ""}${authorized === false ? " · 未授权" : authorized === undefined ? " · 状态未知" : ""}${item.discarded || item.frozen || item.status === "unloaded" ? " · 休眠，打开后可用" : ""}` : item.title;
           return h("li", { key: item.ref }, h("button", { type: "button", className: "dyw-object", title: `${title}\n${subtitle || ""}\n加入草稿`, disabled: !sessionId, onClick: () => pick(item) },
             h(ObjectIcon, { src: view === "tabs" ? item.favicon : item.icon, app: view === "apps" }),
             h("span", null,

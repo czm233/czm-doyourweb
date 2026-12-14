@@ -25,6 +25,18 @@ export function formatMention(tab) {
   return `@[${title}](${tab.ref})`;
 }
 
+// The extension records when a tab was first seen. Tabs that predate it have no
+// timestamp and show nothing rather than a misleading guess.
+export function openedLabel(openedAt, openedBy) {
+  if (!Number.isFinite(openedAt) || openedAt <= 0) return "";
+  const opened = new Date(openedAt);
+  if (Number.isNaN(opened.getTime())) return "";
+  const clock = `${String(opened.getHours()).padStart(2, "0")}:${String(opened.getMinutes()).padStart(2, "0")}`;
+  const today = new Date().toDateString() === opened.toDateString();
+  const stamp = today ? clock : `${String(opened.getMonth() + 1).padStart(2, "0")}-${String(opened.getDate()).padStart(2, "0")} ${clock}`;
+  return `${openedBy === "agent" ? "Agent 打开" : "打开"}于 ${stamp}`;
+}
+
 export function canControl(url) {
   try { return ["https:", "http:", "file:"].includes(new URL(url).protocol); } catch { return false; }
 }

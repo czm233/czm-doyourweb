@@ -374,6 +374,8 @@ export class BrowserBridge extends EventEmitter {
             : profile.extensionVersion !== this.diagnostics.version ? "主机与扩展版本不同，请同步更新。" : "";
           profile.tabs = new Map(info.tabs.filter(tab => Number.isSafeInteger(tab.id) && !tab.incognito && canControl(tab.url))
             .map(tab => [tab.id, { ...tab, ref: tabRef(profile.id, tab.id), browser: profile.browser,
+              openedAt: Number.isFinite(tab.openedAt) && tab.openedAt > 0 ? tab.openedAt : undefined,
+              openedBy: tab.openedBy === "agent" || tab.openedBy === "user" ? tab.openedBy : undefined,
               favicon: typeof tab.favicon === "string" && tab.favicon.length <= 12000
                 && /^data:image\/png;base64,[a-zA-Z0-9+/=]+$/.test(tab.favicon) ? tab.favicon : undefined,
             }]));
@@ -471,7 +473,9 @@ export class BrowserBridge extends EventEmitter {
     const needle = query.toLowerCase().trim();
     return [...this.profiles.values()].flatMap(profile => [...profile.tabs.values()])
       .filter(tab => !needle || `${tab.title} ${tab.url} ${tab.browser}`.toLowerCase().includes(needle))
-      .sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0)).slice(0, 50);
+      // Newest opened first: the whole point of recording the moment a tab appears
+      // is to make the tab an agent just opened easy to spot in the panel.
+      .sort((a, b) => (b.openedAt || b.lastAccessed || 0) - (a.openedAt || a.lastAccessed || 0)).slice(0, 50);
   }
 
   accessWindows() {

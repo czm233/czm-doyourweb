@@ -4,12 +4,26 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { tabRef, parseRef, formatMention, mentions, canControl, descriptors } from "../src/protocol.js";
+import { tabRef, parseRef, formatMention, mentions, canControl, descriptors, openedLabel } from "../src/protocol.js";
 import { sameSecret, extensionId, BrowserBridge } from "../src/bridge.js";
 import { Pairings, pinnedExtensionId } from "../src/pairing.js";
 import { Grants } from "../src/grants.js";
 import { BrowserEngine, pageChunk } from "../src/engine.js";
 import { apply as applyClient, inject } from "../src/client.js";
+
+test("a tab states when it was opened and whether the agent opened it", () => {
+  const today = new Date();
+  today.setHours(9, 5, 0, 0);
+  assert.equal(openedLabel(today.getTime(), "user"), "打开于 09:05");
+  assert.equal(openedLabel(today.getTime(), "agent"), "Agent 打开于 09:05");
+  const older = new Date(today);
+  older.setDate(older.getDate() - 3);
+  const stamp = `${String(older.getMonth() + 1).padStart(2, "0")}-${String(older.getDate()).padStart(2, "0")} 09:05`;
+  assert.equal(openedLabel(older.getTime(), "user"), `打开于 ${stamp}`);
+  assert.equal(openedLabel(undefined, "agent"), "");
+  assert.equal(openedLabel(0, "user"), "");
+  assert.equal(openedLabel(Number.NaN, "agent"), "");
+});
 
 /** The HTML escaping the setup page applies to attribute values. */
 function escapeAttribute(value) {

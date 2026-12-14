@@ -1,4 +1,4 @@
-import { formatMention, remoteContribution } from "./protocol.js";
+import { formatMention, openedLabel, remoteContribution } from "./protocol.js";
 import { compactReferences, referenceQuery } from "./reference-folders.js";
 import { browserTabChanges } from "./browser-tab-changes.js";
 
@@ -50,7 +50,7 @@ export function apply(ctx, { browserIcon, tabIcon, appIcon = browserIcon, applic
     if (result.value.connected === false) return [browserCandidate("未连接 · 打开侧边栏查看连接设置")];
     const tabs = result.value.tabs.map(tab => ({
       name: tab.title || tab.url,
-      description: `${new URL(tab.url).protocol === "file:" ? "本地 HTML" : new URL(tab.url).hostname} · ${tab.browser}${tab.discarded || tab.frozen || tab.status === "unloaded" ? " · 休眠，打开后可用" : ""}`,
+      description: `${new URL(tab.url).protocol === "file:" ? "本地 HTML" : new URL(tab.url).hostname} · ${tab.browser}${openedLabel(tab.openedAt, tab.openedBy) ? ` · ${openedLabel(tab.openedAt, tab.openedBy)}` : ""}${tab.discarded || tab.frozen || tab.status === "unloaded" ? " · 休眠，打开后可用" : ""}`,
       icon: tabIcon(tab), section: "网页",
       value: JSON.stringify({ ref: formatMention(tab), label: tab.title || tab.url }),
     }));

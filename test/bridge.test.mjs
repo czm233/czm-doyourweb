@@ -26,6 +26,35 @@ async function inventory(bridge, browserSession, title = "Original") {
   return { socket, ref: bridge.list()[0].ref };
 }
 
+test("the list puts the tab opened last first and refuses invented timestamps", async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), "dsh-opened-"));
+  const bridge = new BrowserBridge({ home, port: 0 });
+  try {
+    await bridge.start();
+    const socket = new WebSocket(`ws://127.0.0.1:${bridge.port}/extension`, ["dsh-browser", bridge.settings.token],
+      { origin: `chrome-extension://${bridge.id}` });
+    await once(socket, "open");
+    const published = once(socket, "message");
+    socket.send(JSON.stringify({ method: "dsh.inventory", params: {
+      profile: "saved-profile", browserSession: "opened-order", browser: "Edge",
+      tabs: [
+        { id: 1, title: "Older", url: "https://older.example.com", windowId: 1, openedAt: 1000, openedBy: "user", lastAccessed: 9000 },
+        { id: 2, title: "Agent", url: "https://agent.example.com", windowId: 1, openedAt: 5000, openedBy: "agent", lastAccessed: 1 },
+        { id: 3, title: "Junk", url: "https://junk.example.com", windowId: 1, openedAt: "not-a-time", openedBy: "someone" },
+      ],
+    } }));
+    socket.send(JSON.stringify({ method: "dsh.ping" }));
+    await published;
+    assert.deepEqual(bridge.list().map(tab => tab.title), ["Agent", "Older", "Junk"],
+      "a recent switch must not outrank a tab that was actually opened later");
+    assert.equal(bridge.list()[0].openedBy, "agent");
+    const junk = bridge.list().find(tab => tab.title === "Junk");
+    assert.equal(junk.openedAt, undefined);
+    assert.equal(junk.openedBy, undefined);
+    socket.close();
+  } finally { await bridge.close(); await rm(home, { recursive: true, force: true }); }
+});
+
 test("host reports old extension revisions and version drift as hints only", async () => {
   const home = await mkdtemp(path.join(os.tmpdir(), "dsh-compatibility-"));
   const bridge = new BrowserBridge({ home, port: 0 });

@@ -107,6 +107,43 @@ test("opening a web tab waits for the selected normal window's committed URL and
   assert.deepEqual(connection.messages.find(message => message.id === 5).result, { url: "https://example.com/", title: "New tab", windowId: 1, revision: 1 });
 });
 
+test("inventory records when a tab was first seen and which tab the agent opened", async () => {
+  const session = {};
+  const tabs = [{ id: 1, windowId: 1, title: "Existing", url: "https://existing.example/" }];
+  const running = worker({}, tabs, bundle.outputFiles[0].text, session);
+  running.chrome.windows.getAll = async () => [{ id: 1, type: "normal" }];
+  running.chrome.windows.get = async id => ({ id, type: "normal" });
+  running.chrome.tabs.create = async options => {
+    const created = { id: 9, windowId: options.windowId, title: "New", url: options.url };
+    tabs.push(created);
+    return created;
+  };
+  running.initialize(); await flush();
+  const connection = running.sockets[0]; connection.open(); await flush();
+  const rows = () => [...connection.messages].reverse().find(message => message.method === "dsh.inventory").params.tabs;
+  assert.equal(rows()[0].openedAt, undefined, "a tab that predates the worker gets no invented time");
+
+  const userTab = { id: 2, windowId: 1, title: "User", url: "https://user.example/" };
+  tabs.push(userTab);
+  running.chrome.tabs.onCreated.fire(userTab);
+  await connection.onmessage({ data: JSON.stringify({ id: 4, method: "dsh.openTab", params: [1, "https://example.com/"] }) });
+  await flush(); await flush();
+  const user = rows().find(tab => tab.id === 2), agent = rows().find(tab => tab.id === 9);
+  assert.equal(user.openedBy, "user");
+  assert.ok(Number.isFinite(user.openedAt));
+  assert.equal(agent.openedBy, "agent");
+  assert.ok(agent.openedAt >= user.openedAt);
+
+  // Sightings belong to the browser session, so a restarted worker restores them.
+  const restarted = worker({}, tabs, bundle.outputFiles[0].text, session);
+  restarted.initialize(); await flush();
+  const restoredConnection = restarted.sockets[0]; restoredConnection.open(); await flush();
+  const restored = [...restoredConnection.messages].reverse().find(message => message.method === "dsh.inventory")
+    .params.tabs.find(tab => tab.id === 9);
+  assert.equal(restored.openedBy, "agent");
+  assert.ok(Number.isFinite(restored.openedAt));
+});
+
 test("worker restart reconciles only recorded debugger sessions owned by this extension", async () => {
   const session = { browserSession: "browser-lifetime", ownedTabs: [7, 8, 9] };
   const running = worker({}, [], bundle.outputFiles[0].text, session);
@@ -353,4 +390,3 @@ test("the port is configurable and a bad port is refused", async () => {
   assert.equal(running.stored.port, 43200);
   assert.match(running.sockets.at(-1).url, /:43200\/extension$/);
 });
-
