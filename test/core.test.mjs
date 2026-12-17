@@ -638,3 +638,17 @@ test("an impostor cannot obtain the code the real extension is showing", () => {
     pairings.take(other.id);
   }
 });
+
+test("a timed-out tab call stops blocking later calls on that tab", async () => {
+  let dropped, failFirst;
+  const engine = new BrowserEngine({ relays: new Map([["r", { ref: "dsh-browser://t/1" }]]),
+    dropRelay: relay => { dropped = relay; } });
+  const first = engine.serial("dsh-browser://t/1", () => new Promise((_, reject) => { failFirst = reject; }));
+  await Promise.resolve();
+  engine.abandon("dsh-browser://t/1");
+  assert.equal(dropped?.ref, "dsh-browser://t/1", "the stuck relay is dropped");
+  assert.equal(await engine.serial("dsh-browser://t/1", async () => "recovered"), "recovered");
+  failFirst(new Error("relay closed"));
+  await assert.rejects(first, /relay closed/);
+  assert.equal(await engine.serial("dsh-browser://t/1", async () => "fresh"), "fresh");
+});

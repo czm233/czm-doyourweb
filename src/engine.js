@@ -234,6 +234,17 @@ export class BrowserEngine {
     finally { if (this.queues.get(ref) === current) this.queues.delete(ref); }
   }
 
+  // A page can stop answering while the connection itself is fine: its
+  // evaluation never resolves and everything queued behind it waits forever.
+  // Dropping the relay makes that call fail out instead of poisoning the tab,
+  // and clearing the queue lets the next call open a fresh connection.
+  abandon(ref) {
+    this.queues.delete(ref);
+    for (const relay of [...(this.bridge.relays?.values() ?? [])]) {
+      if (relay.ref === ref) void this.bridge.dropRelay?.(relay);
+    }
+  }
+
   getSnapshot(ref, id) {
     const entry = this.states.get(ref);
     if (!entry) return undefined;
