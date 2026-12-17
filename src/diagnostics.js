@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { appendFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 // Deliberately accept metadata only. Neither command params nor raw errors enter this store.
 export class Diagnostics {
@@ -18,6 +21,8 @@ export class Diagnostics {
       method: /^[A-Za-z][\w.]{0,99}$/.test(method) ? method : "unknown", phase,
       elapsedMs: Math.max(0, Math.round(elapsedMs)), ...(code ? { code } : {}), version: this.version,
       ...(/^[\d.]{1,24}$/.test(extensionVersion || "") ? { extensionVersion } : {}) });
+    try { appendFileSync(path.join(os.homedir(), ".dsh", "browser-tabs", "diag-trace.jsonl"),
+      `${JSON.stringify(this.events.at(-1))}\n`); } catch { /* temporary diagnostic trace */ }
     if (this.events.length > this.capacity) this.events.splice(0, this.events.length - this.capacity);
   }
   state({ clear = false, enabled } = {}) {
