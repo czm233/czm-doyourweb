@@ -507,11 +507,29 @@ export class BrowserBridge extends EventEmitter {
     return { profile, tab, tabId };
   }
 
+  // The extension reconnects by itself within seconds of a DSH restart. Waiting
+  // briefly here keeps a cited tab usable instead of failing the turn on the
+  // gap between "host is up" and "extension is back".
+  async waitForExtension(ms) {
+    if (this.profiles.size) return true;
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.off("inventoryChanged", finish);
+        resolve(this.profiles.size > 0);
+      };
+      const timer = setTimeout(finish, ms);
+      timer.unref?.();
+      this.on("inventoryChanged", finish);
+    });
+  }
+
   async page(ref) {
     // A stale tab can make its previous cleanup hang forever; give up on it so the
     // turn fails with a usable message instead of stopping before the first request.
     await boundedWait(this.detachments.get(ref), this.stopTimeoutMs,
       "浏览器标签清理没有结束，已放弃等待（标签可能已失效，重新用 @ 选一次）");
+    await this.waitForExtension(2000);
     const { profile, tab, tabId } = this.resolve(ref);
     const existing = [...this.relays.values()].find(relay => relay.profile === profile && relay.tabId === tabId);
     if (existing) { clearTimeout(existing.idleTimer); return existing.ready; }

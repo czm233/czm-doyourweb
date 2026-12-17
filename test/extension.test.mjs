@@ -289,7 +289,7 @@ test("disconnect releases control and reconnects without popup; pause remains re
   await connection.onmessage({ data: JSON.stringify({ id: 1, method: "chrome.debugger.attach", params: [{ tabId: 7 }] }) });
   await connection.close();
   assert.deepEqual(running.detached, [7]);
-  const retry = [...running.timers.values()].find(timer => !timer.interval && timer.delay === 1000);
+  const retry = [...running.timers.values()].find(timer => !timer.interval && timer.delay <= 3000);
   assert.ok(retry, "Connection loss must schedule an automatic retry");
   retry.fn();
   await flush();
@@ -307,6 +307,24 @@ test("disconnect releases control and reconnects without popup; pause remains re
   assert.equal(status.controlledTabs, 0);
   await new Promise(resolve => listener({ type: "toggle", stopped: false }, {}, resolve));
   assert.equal(running.sockets.length, 3);
+});
+
+test("reconnect attempts stay within a few seconds even after repeated failures", async () => {
+  const running = worker({ token: "paired-token" }, [{ id: 7, url: "https://example.com/" }]);
+  running.initialize();
+  await flush();
+  // The host restarts while the browser keeps running. Every failed attempt must
+  // come back quickly instead of backing off to half a minute.
+  await running.sockets[0].close();
+  await flush();
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const retry = [...running.timers.values()].find(timer => !timer.interval && timer.delay <= 3000);
+    assert.ok(retry, `attempt ${attempt + 1} must retry within 3 seconds`);
+    retry.fn();
+    await flush();
+    await running.sockets.at(-1).close();
+    await flush();
+  }
 });
 
 test("an unpaired extension shows its code, stores the handed token, and reconnects authenticated", async () => {
@@ -333,7 +351,7 @@ test("an unpaired extension shows its code, stores the handed token, and reconne
   await flush();
   assert.equal(running.stored.token, "fresh-token");
   assert.equal(pairing.readyState, 3, "the pairing socket is closed after handing over the token");
-  [...running.timers.values()].find(timer => !timer.interval && timer.delay === 1000).fn();
+  [...running.timers.values()].find(timer => !timer.interval && timer.delay <= 3000).fn();
   await flush();
   assert.equal(running.sockets.length, 2, "the extension reconnects with the stored token");
   assert.deepEqual([...running.sockets[1].protocols], ["dsh-browser", "fresh-token"]);
@@ -358,7 +376,7 @@ test("unpaired tab updates disclose no inventory and an expired socket requests 
   const listener = running.chrome.runtime.onMessage.listeners[0];
   const status = await new Promise(resolve => listener({ type: "status" }, {}, resolve));
   assert.equal(status.pairing, undefined);
-  [...running.timers.values()].find(timer => !timer.interval && timer.delay === 1000).fn();
+  [...running.timers.values()].find(timer => !timer.interval && timer.delay <= 3000).fn();
   await flush();
   assert.equal(running.sockets.length, 2);
   assert.deepEqual([...running.sockets[1].protocols], ["dsh-browser"]);

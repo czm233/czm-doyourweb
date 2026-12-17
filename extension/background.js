@@ -8,7 +8,12 @@ let timer;
 let retryTimer;
 let ready;
 let cleanup = Promise.resolve();
-let retry = 1000;
+// DSH restarts drop the socket while the browser keeps running; the extension is
+// the client, so it has to reconnect on its own. Retry fast and cap low: a long
+// cap leaves the user staring at a dead tab until the next alarm fires.
+const RETRY_BASE = 300;
+const RETRY_CAP = 3000;
+let retry = RETRY_BASE;
 let stopped = false;
 let inventoryTimer;
 let availableTabs = 0;
@@ -280,7 +285,7 @@ async function connect() {
   socket = connection;
   connection.onopen = () => {
     if (socket !== connection) return connection.close();
-    retry = 1000;
+    retry = RETRY_BASE;
     pairing = undefined;
     void updateStatus();
     if (token) void inventory().catch(console.warn);
@@ -307,7 +312,7 @@ async function connect() {
       if (message.method === "dsh.paired") {
         token = message.params.token;
         port = message.params.port || port;
-        retry = 1000;
+        retry = RETRY_BASE;
         await chrome.storage.local.set({ token, port });
         connection.close();
         return;
@@ -335,9 +340,9 @@ async function connect() {
     if (socket !== connection) return;
     await disconnect();
     if (!stopped && !socket) {
-      // While unpaired, retry quickly so loading the extension before or after
-      // opening /setup surfaces a fresh pairing code automatically within seconds.
-      const cap = token ? 30000 : 2500;
+      // Retry immediately after a drop and keep the cap short: the host may be
+      // restarting, and a 30s backoff made the user reconnect by hand instead.
+      const cap = token ? RETRY_CAP : 2500;
       const delayMs = Math.min(cap, retry);
       retryTimer = setTimeout(() => void connect().catch(console.warn), delayMs);
       retry = Math.min(cap, retry * 2);
@@ -375,7 +380,7 @@ chrome.windows.onCreated.addListener(scheduleInventory);
 chrome.windows.onRemoved.addListener(scheduleInventory);
 const reconnect = () => { void connect().catch(console.warn); };
 chrome.runtime.onStartup.addListener(reconnect);
-chrome.runtime.onInstalled.addListener(() => { retry = 1000; reconnect(); });
+chrome.runtime.onInstalled.addListener(() => { retry = RETRY_BASE; reconnect(); });
 chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === "reconnect") reconnect(); });
 chrome.runtime.onMessage.addListener((message, _sender, respond) => {
   if (_sender.id !== chrome.runtime.id || (_sender.url && _sender.url !== chrome.runtime.getURL("popup.html"))) return;
